@@ -1,0 +1,49 @@
+<!doctype html><meta name="viewport" content="width=720,user-scalable=no"><title>Fake mahjong</title>
+<style>html,body{margin:0;background:#a22;overflow:hidden;touch-action:none}canvas{position:fixed;left:0;top:0;width:100vw}</style>
+<canvas id="c" width="720" height="1600"></canvas><script src="pictures.js"></script><script>
+// The game of the video, for trying the installed app: rules as in core/src/test/.../SimGame.kt. #1 = second level.
+const cv = document.getElementById('c'), g = cv.getContext('2d'), img = {}
+const load = s => { const i = new Image(); i.src = s; return i }
+for (const k of ['empty', 'lost', 'ohno']) img[k] = load(PIC[k])
+const face = {}; for (const k in PIC.tiles) face[k] = PIC.tiles[k].map(load)
+let level = +(location.hash.slice(1) || 0), rest, fly, lostAt, ohNo, wonAt, taps = 0
+function start() { rest = LEVELS[level % LEVELS.length].map(([x, y, z, t]) => ({x, y, z, t})); fly = []; lostAt = 0; ohNo = false; wonAt = 0; note('start') }
+function note(e) { console.log(`GAME ${e} level=${level} left=${rest.length} taps=${taps}`); document.title = e }
+const px = c => 47 + c.x * 45.1 - c.z * 6, py = c => 507 + c.y * 53.1 - c.z * 8
+const flower = t => t == 'mum' || t == 'bamboo', match = (a, b) => a == b || flower(a) && flower(b)
+const covers = (a, b) => a.z > b.z && Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2
+const side = (c, d) => rest.some(o => o.z == c.z && o.x == c.x + d && Math.abs(o.y - c.y) < 2)
+const free = c => !rest.some(o => covers(o, c)) && (!side(c, 2) || !side(c, -2))
+addEventListener('pointerup', () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}) })
+addEventListener('pointerdown', e => {
+  const k = 720 / innerWidth, x = e.clientX * k, y = e.clientY * k, now = performance.now(); taps++
+  if (lostAt && now > lostAt) {
+    if (!ohNo) { if (y > 1205 && y < 1300) { ohNo = true; note('no-thanks') } else if (y > 1020 && y < 1150) note('AD') }
+    else if (y > 915 && y < 1045) start()
+    return
+  }
+  if (y > 1340) { note('AD'); return }
+  const c = rest.filter(c => x >= px(c) && x < px(c) + 86 && y >= py(c) && y < py(c) + 105).sort((a, b) => b.z - a.z)[0]
+  if (!c || !free(c)) return
+  rest = rest.filter(o => o != c); fly = fly.filter(f => f.gone > now)
+  const wait = fly.filter(f => f.gone == Infinity); let slot = 0; while (slot < 3 && fly.some(f => f.slot == slot)) slot++
+  const f = {c, from: now, slot, gone: Infinity}, p = wait.find(w => match(w.c.t, c.t)); fly.push(f)
+  if (p) f.gone = p.gone = now + 950; else if (wait.length == 3) { lostAt = now + 600; note('lost') }
+  if (!rest.length) { note('won'); wonAt = now + 5000 }
+})
+function draw() {
+  const now = performance.now()
+  if (wonAt && now > wonAt) { level++; start() }
+  if (lostAt && now > lostAt) g.drawImage(ohNo ? img.ohno : img.lost, 0, 0)
+  else {
+    g.drawImage(img.empty, 0, 0)
+    for (const c of [...rest].sort((a, b) => a.z - b.z || a.y - b.y || a.x - b.x)) g.drawImage(face[c.t][free(c) ? 0 : 1], Math.round(px(c)), Math.round(py(c)))
+    for (const f of fly) if (now < f.gone) {
+      const k = Math.min(1, (now - f.from) / 480), x = px(f.c), y = py(f.c), z = k < 1 ? 1.2 : 0.72
+      g.drawImage(face[f.c.t][0], x + (227 + 68.5 * f.slot - x) * k, y + (132 - y) * k, 86 * z, 105 * z)
+    }
+  }
+  requestAnimationFrame(draw)
+}
+start(); draw()
+</script>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MahjongBot" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#B3262E</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#FFDAD7</item>
+        <item name="colorSecondary">#00897B</item>
+        <item name="colorTertiary">#F2A33A</item>
+    </style>
+</resources>
