@@ -32,4 +32,5 @@ Màn thắng rồi thì bạn tự bấm sang màn kế: màn hình thắng chư
 
 ## Cập nhật
 
-App tự kiểm tra bản mới mỗi khi mở. Bấm **Tải & Cài đặt** là xong.
+App tự kiểm tra bản mới mỗi khi mở. Bấm **Tải & Cài đặt**, rồi **Cập nhật**.
+Nếu Google Play Protect hỏi quét ứng dụng: bấm **Quét ứng dụng**, hoặc **Thông tin chi tiết** → **Cài đặt mà không quét**.
