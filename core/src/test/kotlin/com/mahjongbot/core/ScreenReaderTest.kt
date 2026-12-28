@@ -31,10 +31,28 @@ class ScreenReaderTest {
         for ((n) in still) {
             val s = Frames.read(n as String)
             for (t in s.tiles) assertEquals(flower(Frames.type(t)), names.getOrPut(faces.type(t.face)) { flower(Frames.type(t)) })
-            trays[n]?.let { want -> assertEquals(want, s.tray!!.full.map { names[faces.trayType(it)] }) }
+            trays[n]?.let { want -> assertEquals(want, s.tray!!.full.map { names[faces.tray(listOf(it), names.keys).first()] }) }
         }
         assertEquals("one type for every face", names.size, names.values.toSet().size)
         assertEquals("flower", names[Faces.FLOWER])
+    }
+
+    /** Several layers: the rims of higher tiles cover edges of dark ones. */
+    @Test fun level13() {
+        for ((n, want) in Frames.level13) {
+            val s = Frames.read(n); val faces = Faces(); val names = HashMap<Int, String>(); val types = HashMap<String, Int>()
+            fun group(t: String) = when (t) { "mum", "bamboo", "orchid", "plum" -> "flower"; "spring", "summer" -> "season"; else -> t }
+            assertEquals(n, want.size, s.tiles.size); assertTrue(n, s.fragments.isEmpty())
+            for (t in want) {
+                val m = s.tiles.firstOrNull { abs(it.x - t.x) <= 5 && abs(it.y - t.y) <= 5 }; val what = "$n ${t.x},${t.y} ${t.type}"
+                assertNotNull(what, m); assertEquals(what, t.bright, m!!.free)
+                val type = faces.type(m.face)
+                assertEquals(what, group(t.type), names.getOrPut(type) { group(t.type) }); types[group(t.type)] = type
+            }
+            types["flower"]?.let { assertEquals(Faces.FLOWER, it) }; types["season"]?.let { assertEquals(Faces.SEASON, it) }
+            // the round button of the phone lies on the second slot
+            if (n == "h0090") assertEquals(listOf("wolf", "6b", "9b"), faces.tray(s.tray!!.full, names.keys).map { names[it] })
+        }
     }
 
     @Test fun otherScreenSizes() {
@@ -60,5 +78,6 @@ class ScreenReaderTest {
     @Test fun shuffleButton() {
         val at = Shuffle.find(Frames.image("f0336")); assertNotNull(at)
         assertEquals(503f, at!!.first, 12f); assertEquals(1411f, at.second, 15f)
+        assertNotNull("one left", Shuffle.find(Frames.image("h0090")))
     }
 }

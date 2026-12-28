@@ -1,7 +1,7 @@
 <!doctype html><meta name="viewport" content="width=720,user-scalable=no"><title>Fake mahjong</title>
 <style>html,body{margin:0;background:#a22;overflow:hidden;touch-action:none}canvas{position:fixed;left:0;top:0;width:100vw}</style>
 <canvas id="c" width="720" height="1600"></canvas><script src="pictures.js"></script><script>
-// The game of the video, for trying the installed app: rules as in core/src/test/.../SimGame.kt. #1 = second level.
+// The game of the video, for trying the installed app: rules as in core/src/test/.../SimGame.kt. #1 = second level, #3 = piles. The round button on the tray is one that phones let float over everything.
 const cv = document.getElementById('c'), g = cv.getContext('2d'), img = {}
 const load = s => { const i = new Image(); i.src = s; return i }
 for (const k of ['empty', 'lost', 'ohno']) img[k] = load(PIC[k])
@@ -9,7 +9,7 @@ const face = {}; for (const k in PIC.tiles) face[k] = PIC.tiles[k].map(load)
 let level = +(location.hash.slice(1) || 0), rest, fly, lostAt, ohNo, wonAt, taps = 0
 function start() { rest = LEVELS[level % LEVELS.length].map(([x, y, z, t]) => ({x, y, z, t})); fly = []; lostAt = 0; ohNo = false; wonAt = 0; note('start') }
 function note(e) { console.log(`GAME ${e} level=${level} left=${rest.length} taps=${taps}`); document.title = e }
-const px = c => 47 + c.x * 45.1 - c.z * 6, py = c => 507 + c.y * 53.1 - c.z * 8
+const px = c => 47 + c.x * 45.1 + c.z * (c.x - 6) * .5, py = c => 507 + c.y * 53.1 + c.z * (c.y - 5) * .2
 const flower = t => t == 'mum' || t == 'bamboo', match = (a, b) => a == b || flower(a) && flower(b)
 const covers = (a, b) => a.z > b.z && Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2
 const side = (c, d) => rest.some(o => o.z == c.z && o.x == c.x + d && Math.abs(o.y - c.y) < 2)
@@ -43,6 +43,7 @@ function draw() {
       g.drawImage(face[f.c.t][0], x + (227 + 68.5 * f.slot - x) * k, y + (132 - y) * k, 86 * z, 105 * z)
     }
   }
+  g.fillStyle = 'rgba(70,60,60,.6)'; g.beginPath(); g.arc(337, 117, 41, 0, 7); g.fill(); g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 4; for (const x of [311, 341]) for (const y of [91, 121]) g.strokeRect(x, y, 20, 20)
   requestAnimationFrame(draw)
 }
 start(); draw()

@@ -3,7 +3,7 @@ package com.mahjongbot.core.game
 import kotlin.math.abs
 
 /** A tile on the board. [type] is [UNKNOWN] if its face can't be seen; [covered] if another tile lies on it. */
-class Tile(val x: Int, val y: Int, val type: Int, val covered: Boolean, val bright: Boolean, /** Layer, if known. */ val z: Int = 0,
+class Tile(val x: Int, val y: Int, val type: Int, val covered: Boolean, val bright: Boolean, /** Layer in its pile, 1 = lowest. */ val z: Int = 0,
            /** Of covered tiles: the ones with a lower rank are above. */ val rank: Int = 0) {
     companion object { const val UNKNOWN = -1 }
 }
@@ -22,7 +22,7 @@ class Board(val tiles: List<Tile>, val w: Int, val h: Int) {
     val stuck = BooleanArray(n)
 
     init {
-        val pitch = pitch()
+        val pitch = pitch(tiles, w)
         for (i in 0 until n) for (j in 0 until n) {
             if (i == j) continue
             val a = tiles[i]; val b = tiles[j]
@@ -42,18 +42,12 @@ class Board(val tiles: List<Tile>, val w: Int, val h: Int) {
         }
     }
 
-    /** Is [b] on top of [a]? Whole tiles are above covered ones; of two covered ones the one that was seen first. */
-    private fun over(b: Tile, a: Tile) = if (a.z != b.z) b.z > a.z else !b.covered || b.rank < a.rank
+    /** Is [b] on top of [a]? In a pile the layer tells it. Else whole tiles are above covered ones; of two covered ones the one that was seen first. */
+    private fun over(b: Tile, a: Tile) = if (a.z != b.z && abs(a.x - b.x) < w * PILE && abs(a.y - b.y) < h * PILE) b.z > a.z else !b.covered || b.rank < a.rank
 
     private fun overlap(dx: Int, dy: Int): Float {
         val ow = w - abs(dx); val oh = h - abs(dy)
         return if (ow <= 0 || oh <= 0) 0f else ow * oh / (w * h).toFloat()
-    }
-
-    private fun pitch(): Float {
-        val d = ArrayList<Int>()
-        for (a in tiles) for (b in tiles) if (!a.covered && !b.covered && abs(a.y - b.y) <= 4 && b.x - a.x in (w * 1.05f).toInt()..(w * 1.35f).toInt()) d += b.x - a.x
-        return if (d.size < 3) w * 1.175f else d.sorted()[d.size / 2].toFloat()
     }
 
     private fun set(m: LongArray, i: Int) { m[i shr 6] = m[i shr 6] or (1L shl (i and 63)) }
@@ -67,8 +61,16 @@ class Board(val tiles: List<Tile>, val w: Int, val h: Int) {
     fun uncovered(i: Int, gone: LongArray) = clear(above[i], gone)
     fun free(i: Int, gone: LongArray) = !stuck[i] && clear(above[i], gone) && (clear(left[i], gone) || clear(right[i], gone))
 
-    private companion object {
-        /** Neighbours of the same layer are exactly one step away; other layers are shifted by the thickness of a tile. */
-        const val NEXT = 0.055f
+    companion object {
+        /** Neighbours are one step away, give or take what the perspective does to higher layers. */
+        const val NEXT = 0.11f
+        private const val PILE = 0.2f
+
+        /** From one tile to its neighbour. */
+        fun pitch(tiles: List<Tile>, w: Int): Float {
+            val d = ArrayList<Int>()
+            for (a in tiles) for (b in tiles) if (!a.covered && !b.covered && abs(a.y - b.y) <= 4 && b.x - a.x in (w * 1.05f).toInt()..(w * 1.35f).toInt()) d += b.x - a.x
+            return if (d.size < 3) w * 1.178f else d.sorted()[d.size / 2].toFloat()
+        }
     }
 }

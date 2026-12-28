@@ -5,10 +5,11 @@ import kotlin.math.abs
 /** The third of the dark red buttons below the board, and the number of shuffles that are left. */
 object Shuffle {
 
-    /** Center of the button in picture pixels if "2" are left. Other numbers were never seen, zero may play an ad. */
+    /** Center of the button in picture pixels if it shows "2" or "1". Zero was never seen, it may play an ad. */
     fun find(img: PixelImage): Pair<Float, Float>? {
         val b = buttons(img).takeIf { it.size == 3 }?.get(2) ?: return null
-        return if (badge(img, b).distance(TWO) < 0.1f) b.cx to b.cy else null
+        val n = badge(img, b)
+        return if (minOf(n.distance(TWO), n.distance(ONE)) < 0.15f) b.cx to b.cy else null
     }
 
     fun buttons(img: PixelImage): List<Part> {
@@ -20,5 +21,6 @@ object Shuffle {
     /** The number at the lower left corner. */
     fun badge(img: PixelImage, b: Part) = Face.read(img, b.x - b.w * 0.17f, b.y + b.h * 0.7f, b.w * 0.36f, b.w * 0.42f)
 
+    private val ONE: Face by lazy { Face.decode(Flowers.ONE) }
     private val TWO: Face by lazy { Face.decode(Flowers.TWO) }
 }

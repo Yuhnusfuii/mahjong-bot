@@ -10,36 +10,37 @@ class Face(val px: FloatArray) {
 
     /**
      * 0 = same picture. Pictures are compared in patches and the worst patches count, because some tiles differ only
-     * in a small digit; they may be shifted by a pixel.
+     * in a small digit; they may be shifted a little. From [limit] on the exact value doesn't matter.
      */
-    fun distance(o: Face): Float {
-        var best = Float.MAX_VALUE; var bx = 0; var by = 0
-        for (dy in -2..2 step 2) for (dx in -2..2 step 2) { val d = at(o, dx, dy, best); if (d < best) { best = d; bx = dx; by = dy } }
-        for (dy in by - 1..by + 1) for (dx in bx - 1..bx + 1) best = minOf(best, at(o, dx, dy, best))
-        return best
+    fun distance(o: Face, limit: Float = Float.MAX_VALUE): Float = search(limit) { dx, dy, best -> at(o, dx, dy, WORST, 0, best) }
+
+    /** Like [distance], but something may lie on the picture: the worst patches are left out. */
+    fun distanceCovered(o: Face): Float = search(Float.MAX_VALUE) { dx, dy, best -> at(o, dx, dy, WORST, COVERED, best) }
+
+    private inline fun search(limit: Float, at: (Int, Int, Float) -> Float): Float {
+        var best = limit; var bx = 0; var by = 0
+        for (dy in 1 - SHIFT until SHIFT step 2) for (dx in 1 - SHIFT until SHIFT step 2) { val d = at(dx, dy, best * ROUGH); if (d < best * ROUGH) { best = minOf(best, d); bx = dx; by = dy } }
+        var fine = best
+        for (dy in by - 1..by + 1) for (dx in bx - 1..bx + 1) fine = minOf(fine, at(dx, dy, fine))
+        return fine
     }
 
-    private fun at(o: Face, dx: Int, dy: Int, limit: Float): Float {
-        // the three worst patches
-        var a = 0f; var b = 0f; var c = 0f
-        for (py in 0 until (H - 2 * EDGE) / P) for (px0 in 0 until (W - 2 * EDGE) / P) {
-            var sum = 0f; var n = 0
+    private fun at(o: Face, dx: Int, dy: Int, worst: Int, skip: Int, limit: Float): Float {
+        val top = FloatArray(worst + skip); var sum = 0f
+        for (py in 0 until ROWS) for (px0 in 0 until COLUMNS) {
+            var s = 0f
             for (y in EDGE + py * P until EDGE + py * P + P) {
-                val v = y + dy
-                if (v !in 0 until H) continue
-                for (x in EDGE + px0 * P until EDGE + px0 * P + P) {
-                    val u = x + dx
-                    if (u !in 0 until W) continue
-                    val i = (y * W + x) * 3; val j = (v * W + u) * 3
-                    sum += abs(px[i] - o.px[j]) + abs(px[i + 1] - o.px[j + 1]) + abs(px[i + 2] - o.px[j + 2])
-                    n++
-                }
+                var i = (y * W + EDGE + px0 * P) * 3; var j = ((y + dy) * W + EDGE + px0 * P + dx) * 3
+                repeat(P * 3) { s += abs(px[i++] - o.px[j++]) }
             }
-            val d = if (n == 0) 0f else sum / (3 * n)
-            if (d > a) { c = b; b = a; a = d } else if (d > b) { c = b; b = d } else if (d > c) c = d
-            if ((a + b + c) / 3 >= limit) return limit
+            var d = s / (3 * P * P)
+            // keep the highest ones, sorted
+            if (d <= top.last()) continue
+            for (k in top.indices) if (d > top[k]) { val t = top[k]; top[k] = d; d = t }
+            sum = 0f; for (k in skip until top.size) sum += top[k]
+            if (sum / worst >= limit) return limit
         }
-        return (a + b + c) / 3
+        return sum / worst
     }
 
     /** How much is printed on it at all; an empty place or a covered tile has no print. */
@@ -48,12 +49,22 @@ class Face(val px: FloatArray) {
     fun encode(): String = buildString { for (v in px) append(CODE[(v * 40).toInt().coerceIn(0, CODE.length - 1)]) }
 
     companion object {
-        const val W = 36
-        const val H = 45
-        /** The outermost part is shaded and tells nothing. */
-        private const val EDGE = 3
-        private const val P = 6
-        private const val BLUR = 2
+        const val W = 50
+        const val H = 62
+        /** The outermost part is shaded, or the rim of a higher tile lies on it. */
+        private const val EDGE = 8
+        private const val P = 7
+        private const val COLUMNS = (W - 2 * EDGE) / P
+        private const val ROWS = (H - 2 * EDGE) / P
+        private const val SHIFT = 3
+        private const val WORST = 8
+        private const val COVERED = 8
+        /** A place that isn't exact yet may be a bit worse than the limit. */
+        private const val ROUGH = 1.6f
+        private const val BLUR = 1
+        /** Empty tile, and how much darker the game draws tiles that can't be taken. */
+        private const val WHITE = 251f
+        const val DIM = 0.53f
         private const val CODE = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGH"
 
         fun decode(s: String) = Face(FloatArray(s.length) { (CODE.indexOf(s[it]) + 0.5f) / 40 })
@@ -74,8 +85,8 @@ class Face(val px: FloatArray) {
             return out
         }
 
-        /** Reads the face in the box [x], [y], [w], [h] (without the rim of the tile). */
-        fun read(img: PixelImage, x: Float, y: Float, w: Float, h: Float): Face {
+        /** Reads the face in the box [x], [y], [w], [h] (without the rim of the tile). [light]: 1 or [DIM], null = unknown. */
+        fun read(img: PixelImage, x: Float, y: Float, w: Float, h: Float, light: Float? = null): Face {
             val out = FloatArray(W * H * 3)
             for (v in 0 until H) for (u in 0 until W) {
                 // average over the area, with fractions of pixels at its edges
@@ -96,11 +107,9 @@ class Face(val px: FloatArray) {
                 val i = (v * W + u) * 3
                 out[i] = r / n; out[i + 1] = g / n; out[i + 2] = b / n
             }
-            // the tile itself is among the brightest parts
             for (c in 0..2) {
-                val s = FloatArray(W * H) { out[it * 3 + c] }
-                s.sort()
-                val white = s[(s.size * 0.85f).toInt()].coerceAtLeast(1f)
+                // the tile itself is among the brightest parts
+                val white = light?.times(WHITE) ?: FloatArray(W * H) { out[it * 3 + c] }.let { s -> s.sort(); s[(s.size * 0.85f).toInt()].coerceAtLeast(1f) }
                 for (i in 0 until W * H) out[i * 3 + c] = (out[i * 3 + c] / white).coerceAtMost(1.05f)
             }
             return Face(smooth(out))

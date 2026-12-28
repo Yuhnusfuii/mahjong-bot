@@ -1,77 +1,105 @@
 package com.mahjongbot.core.bot
 
+import com.mahjongbot.core.game.Heights
+import com.mahjongbot.core.game.Heights.near
 import kotlin.math.abs
 
 /**
- * What was where in the current level. Tiles can lie completely below others, so when the same deal is played again
- * the bot knows more than what is on the screen.
+ * What was where in the current level. Tiles lie exactly on top of others (only the perspective shifts them by some
+ * pixels), so each place has a pile. When the same deal is played again the bot knows more than what is on the screen.
  */
-class Deal {
-    /** [rank]: when it was seen for the first time; tiles seen later were below. */
-    class Spot(val x: Int, val y: Int, val type: Int, val rank: Int) {
-        var taken = false
-        /** It was taken once, so what is below it is known. */
-        var opened = false
+class Deal(private val w: () -> Int, private val h: () -> Int) {
+    class Seen(val x: Int, val y: Int, val type: Int, val bright: Boolean)
+
+    /** [rank]: when it was seen for the first time; of two tiles the later one was below. */
+    class Layer(var type: Int, val rank: Int, var sure: Boolean)
+
+    class Pile(val x: Int, val y: Int) {
+        /** From top to bottom, as far as it is known. */
+        val layers = ArrayList<Layer>()
+        var taken = 0
+        /** Nothing is below the last known layer. */
+        var bottom = false
+        val top get() = layers.getOrNull(taken)
     }
 
-    private val spots = ArrayList<Spot>()
+    private val piles = ArrayList<Pile>()
     private var rank = 0
-    /** How the game looked at its start. What little can be seen of covered tiles may be misread, but always in the same way. */
-    private var opening = emptyList<Triple<Int, Int, Int>>()
+    /** How the game looked at its start. */
+    private var opening = emptyList<Seen>()
     /** Tiles have come to light, so there may be more of them. */
     var deep = false
+        private set
     /** After shuffling, nothing is where it was. */
     var mixed = false
 
-    val size get() = spots.size
+    val size get() = piles.sumOf { it.layers.size }
 
-    fun clear() { spots.clear(); mixed = false; deep = false; rank = 0 }
+    fun clear() { piles.clear(); mixed = false; deep = false; rank = 0 }
 
-    private fun at(x: Int, y: Int, far: Int = SAME) =
-        spots.filter { abs(it.x - x) <= far && abs(it.y - y) <= far }.minByOrNull { abs(it.x - x) + abs(it.y - y) }
+    fun at(x: Int, y: Int): Pile? = piles.filter { near(it.x, it.y, x, y) }.minByOrNull { abs(it.x - x) + abs(it.y - y) }
+    private fun covers(x: Int, y: Int, p: Pile) = abs(x - p.x) < w() - SAME && abs(y - p.y) < h() - SAME
 
     /** Called with everything visible, whenever the board stands still. */
-    fun learn(seen: List<Triple<Int, Int, Int>>) {
+    fun learn(seen: List<Seen>) {
         if (mixed) return
         if (rank == 0) opening = seen
-        val start = seen == opening || alike(seen) >= seen.size * 0.95f && seen.size >= opening.size * 0.95f
-        for ((x, y, t) in seen) {
-            val s = at(x, y)
-            if (s == null) spots += Spot(x, y, t, rank) else {
-                s.taken = false
-                if (s.type != t && !start) { spots -= s; spots += Spot(x, y, t, s.rank) }
-            }
+        for (s in seen) {
+            val p = at(s.x, s.y) ?: Pile(s.x, s.y).also { piles += it }
+            val top = p.top
+            if (top == null) {
+                if (p.layers.isNotEmpty()) deep = true
+                p.layers += Layer(s.type, rank, s.bright); p.bottom = false
+            } else if (s.bright || !top.sure) { top.type = s.type; top.sure = s.bright }
         }
+        // covered are also tiles below others that can't be seen themselves
+        val there = piles.filterTo(HashSet()) { p -> seen.any { covers(it.x, it.y, p) } }
+        do { val more = piles.filter { p -> p !in there && p.top != null && there.any { it.top != null && covers(it.x, it.y, p) } } } while (there.addAll(more))
+        for (p in piles) if (p !in there) {
+            // nothing is there: that was the last one
+            while (p.layers.size > p.taken) p.layers.removeAt(p.layers.size - 1)
+            p.bottom = true
+        }
+        piles.removeAll { it.layers.isEmpty() }
         rank++
     }
 
-    private fun alike(seen: List<Triple<Int, Int, Int>>) = seen.count { (x, y, t) -> opening.any { it.third == t && abs(it.first - x) <= SAME && abs(it.second - y) <= SAME } }
-
     /** What is known about the tile at this place, better than its picture. */
-    fun type(x: Int, y: Int): Int? = if (mixed) null else at(x, y)?.type
+    fun type(x: Int, y: Int): Int? = if (mixed) null else at(x, y)?.top?.type
 
-    fun take(x: Int, y: Int) { at(x, y)?.run { taken = true; opened = true } }
-    fun opened(x: Int, y: Int) = at(x, y)?.opened == true
-    fun forget(s: Spot) { spots -= s }
+    fun take(x: Int, y: Int) { if (!mixed) at(x, y)?.let { if (it.taken < it.layers.size) it.taken++ } }
 
-    /** Everything that should still be there but isn't in [seen]. */
-    fun below(seen: List<Triple<Int, Int, Int>>): List<Spot> =
-        if (mixed) emptyList() else spots.filter { s -> !s.taken && seen.none { (x, y, _) -> abs(x - s.x) <= SAME && abs(y - s.y) <= SAME } }
+    /** The game has ignored a tap. */
+    fun untake(x: Int, y: Int) { if (!mixed) at(x, y)?.let { if (it.taken > 0) it.taken-- } }
+
+    /** Is it known what comes to light if this tile is taken? */
+    fun opened(x: Int, y: Int) = !mixed && at(x, y)?.run { bottom || taken + 1 < layers.size } == true
+
+    /** Nothing more can be in the pile than what is known. */
+    fun complete(x: Int, y: Int) = !mixed && at(x, y)?.bottom == true
+
+    /** Every known tile that should still be there but can't be seen. */
+    fun below(seen: List<Seen>): List<Heights.Below> = if (mixed) emptyList() else piles.flatMap { p ->
+        val from = p.taken + if (seen.any { near(it.x, it.y, p.x, p.y) }) 1 else 0
+        (from until p.layers.size).map { Heights.Below(p.x, p.y, p.layers[it].type, p.layers[it].rank, it - p.taken) }
+    }
 
     enum class Change { NONE, RESTARTED, OTHER_LEVEL }
 
     /** Did a new game start since the last look? [maybe]: something else was on the screen in between. */
-    fun compare(seen: List<Triple<Int, Int, Int>>, maybe: Boolean): Change {
-        if (spots.isEmpty()) return Change.OTHER_LEVEL
-        val back = seen.count { (x, y, _) -> at(x, y)?.taken == true }
+    fun compare(seen: List<Seen>, maybe: Boolean): Change {
+        if (piles.isEmpty()) return Change.OTHER_LEVEL
+        val back = if (mixed) 0 else seen.count { s -> at(s.x, s.y)?.run { bottom && top == null } == true }
         if (back < 3 && !maybe) return Change.NONE
-        if (alike(seen) >= seen.size * 0.85f && seen.size >= opening.size * 0.85f) return Change.RESTARTED
+        val known = if (mixed) 0 else seen.count { s -> at(s.x, s.y)?.top?.type == s.type }
+        val alike = seen.count { s -> opening.any { it.type == s.type && near(it.x, it.y, s.x, s.y) } }
         // the same game after a pause (an ad, the phone was used for something else)?
-        val known = seen.count { (x, y, t) -> at(x, y)?.run { type == t && !taken } == true }
+        if (known > alike && known >= seen.size * 0.6f) return Change.NONE
+        if (alike >= seen.size * 0.8f && seen.size >= opening.size * 0.85f) return Change.RESTARTED
         return if (known >= seen.size * 0.6f) Change.NONE else Change.OTHER_LEVEL
     }
 
-    fun restart() { spots.forEach { it.taken = false }; mixed = false }
+    fun restart() { piles.forEach { it.taken = 0 }; mixed = false }
 
-    private companion object { const val SAME = 4 }
+    private companion object { const val SAME = 12 }
 }

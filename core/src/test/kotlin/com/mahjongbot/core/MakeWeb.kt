@@ -16,6 +16,6 @@ fun main() {
     fun cells(l: Level, names: List<String>) = l.cells.joinToString(",") { "[${it.hx},${it.hy},${it.z},'${names[it.type]}']" }
     val plain = Sprites.names.filter { it !in SimGame.FLOWERS }
     val two = Frames.read("f0000").tiles.joinToString(",") { t -> "[${Math.round((t.x - 45) / 45.1f)},${Math.round((t.y - 505) / 53f)},0,'${Frames.type(t)}']" }
-    out.append("const LEVELS = [[$two],[${cells(Level.random(301, 3, 13), plain)}],[${cells(Level.random(205, 1, 13), plain)}]];\n")
+    out.append("const LEVELS = [[$two],[${cells(Level.random(301, 3, 13), plain)}],[${cells(Level.random(205, 1, 13), plain)}],[${cells(Level.piles(503, 3, 13), plain)}]];\n")
     File("tools").mkdirs(); File("tools/pictures.js").writeText(out.toString()); println("${out.length / 1024} KB")
 }

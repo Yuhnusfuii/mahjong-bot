@@ -68,6 +68,8 @@ object Sprites {
 class SimGame(
     private val level: Level, private val names: List<String>, seed: Long = 1, private val lose: Double = 0.0,
     private val width: Int = 720, private val offX: Int = 47, private val offY: Int = 507,
+    /** The round button that some phones let float over everything, here over the second slot of the tray. */
+    private val floating: Boolean = false,
 ) : BotEngine.Device {
     private class Fly(val c: Level.Cell, val from: Long, val slot: Int, var goneAt: Long = Long.MAX_VALUE)
 
@@ -81,7 +83,7 @@ class SimGame(
     var ignored = 0; private set
     var taps = 0; private set
     var adsTouched = 0; private set
-    /** Number of the game in which the shuffle button was used last. */
+    /** How often the shuffle button was used in this game. */
     var shuffled = 0; private set
     val left get() = rest.size
     val won get() = rest.isEmpty() && lostAt < 0
@@ -96,19 +98,19 @@ class SimGame(
         return true
     }
 
-    private fun px(c: Level.Cell) = offX + c.hx * 45.1f - c.z * 6
-    private fun py(c: Level.Cell) = offY + c.hy * 53.1f - c.z * 8
+    private fun px(c: Level.Cell) = offX + level.x(c)
+    private fun py(c: Level.Cell) = offY + level.y(c)
 
     private fun tap(x: Float, y: Float) {
         taps++
         if (lostAt >= 0 && time > lostAt) {
             if (!ohNo) { if (x in 165f..555f && y in 1205f..1300f) ohNo = true; if (x in 120f..600f && y in 1020f..1150f) adsTouched++ }
-            else if (x in 160f..560f && y in 915f..1045f) { rest = level.cells; flying.clear(); lostAt = -1; ohNo = false; games++ }
+            else if (x in 160f..560f && y in 915f..1045f) { rest = level.cells; flying.clear(); lostAt = -1; ohNo = false; games++; shuffled = 0 }
             return
         }
         if (y > 1340) {
-            // the picture always shows 2, so a second use would be a mistake of the bot
-            if (x in 445f..560f && y < 1475 && shuffled < games) { shuffled = games; val t = rest.map { it.type }.shuffled(r); rest = rest.mapIndexed { i, c -> Level.Cell(c.hx, c.hy, c.z, t[i]) } }
+            // two in every game, but the picture always shows 2, so a third use would be a mistake of the bot
+            if (x in 445f..560f && y < 1475 && shuffled < 2) { shuffled++; val t = rest.map { it.type }.shuffled(r); rest = rest.mapIndexed { i, c -> Level.Cell(c.hx, c.hy, c.z, t[i]) } }
             else adsTouched++
             return
         }
@@ -150,6 +152,9 @@ class SimGame(
                 g.drawImage(Sprites.bright.getValue(names[f.c.type]), x.roundToInt(), y.roundToInt(), (Sprites.W * z).roundToInt(), (Sprites.H * z).roundToInt(), null)
             }
         }
+        if (floating) { g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.color = Color(70, 60, 60, 150); g.fillOval(296, 76, 82, 82)
+            g.stroke = java.awt.BasicStroke(4f); g.color = Color(255, 255, 255, 150); for (x in listOf(311, 341)) for (y in listOf(91, 121)) g.drawRoundRect(x, y, 20, 20, 10, 10) }
         g.dispose()
         if (width == 720) return b
         return BufferedImage(width, 1600 * width / 720, BufferedImage.TYPE_INT_RGB).also { o -> o.createGraphics().run {
@@ -162,6 +167,11 @@ class SimGame(
         fun random(seed: Long, layers: Int, lose: Double = 0.0, width: Int = 720): SimGame {
             val names = Sprites.names.filter { it !in FLOWERS }
             return SimGame(Level.random(seed, layers, names.size), names, seed, lose, width)
+        }
+        /** Tiles in piles, like in level 13, on a phone with a floating button. */
+        fun piles(seed: Long, layers: Int, lose: Double = 0.0): SimGame {
+            val names = Sprites.names.filter { it !in FLOWERS }
+            return SimGame(Level.piles(seed, layers, names.size), names, seed, lose, floating = true)
         }
         /** Level 2 as in the video. */
         fun two(seed: Long = 1, lose: Double = 0.0, width: Int = 720): SimGame {
