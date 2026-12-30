@@ -32,7 +32,7 @@ class Faces {
     fun type(face: Face): Int {
         val (best, dist) = nearest(face, limit) ?: run { known += Known(next, face); return next++ }
         // remember some variety: bright, dark
-        if (dist > limit * 0.4f && known.count { it.type == best.type } < 6) known += Known(best.type, face)
+        if (face.from == 0 && dist > limit * 0.4f && known.count { it.type == best.type } < 6) known += Known(best.type, face)
         return best.type
     }
 
@@ -87,6 +87,6 @@ class Faces {
         /** In the videos the nearest equal one is closer than 0.09; cat and wolf, the most similar ones, differ by 0.104. */
         const val LIMIT = 0.092f
         private const val MIN_LIMIT = 0.06f
-        private const val COVERED_LIMIT = 0.2f
+        private const val COVERED_LIMIT = 0.085f
     }
 }

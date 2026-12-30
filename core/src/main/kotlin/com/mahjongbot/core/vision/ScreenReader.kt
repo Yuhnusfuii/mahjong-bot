@@ -11,11 +11,11 @@ object ScreenReader {
 
     /**
      * [hint]: size of the tiles in this level, if already known (few tiles don't tell it reliably).
-     * [box]: where the tray was before; a tile that flies into it hides its border.
+     * [box]: where the tray was before; tiles in it or flying into it hide its border.
      */
     fun read(picture: PixelImage, hint: Size? = null, box: Tray? = null): Screen {
         val img = picture.scaledToWidth(WORK_WIDTH)
-        val tray = findTray(img, box)
+        val tray = findTray(img, box, hint)
         val buttons = findButtons(img)
         val top = tray?.let { it.y + it.h } ?: 0
         val bottom = (img.height * BOARD_END).toInt()
@@ -30,10 +30,13 @@ object ScreenReader {
         val kept = ArrayList<Hit>()
         for (h in found) if (kept.none { overlap(it, h, size) > 0.12f }) kept += h
         kept += beside(dim, size, kept)
-        val tiles = kept.map { SeenTile(it.x, it.y, size.w, size.h, it.free, Face.read(img, it.x.toFloat(), it.y.toFloat(), size.w.toFloat(), size.h.toFloat(), if (it.free) 1f else Face.DIM)) }
+        // tiles that are partly under the tray
+        val edge = tray?.let { it.y + (it.h * 1.15f).roundToInt() } ?: 0
+        if (tray != null) kept += under(img, tray, edge, size, kept)
+        val tiles = kept.map { SeenTile(it.x, it.y, size.w, size.h, it.free, Face.read(img, it.x.toFloat(), it.y.toFloat(), size.w.toFloat(), size.h.toFloat(), if (it.free) 1f else Face.DIM, if (it.y >= edge) 0 else ((edge + 2 - it.y) * Face.H / size.h).coerceIn(0, Face.H))) }
             .filter { it.face.ink > MIN_INK }
             .sortedWith(compareBy({ it.y / (size.h / 3) }, { it.x }))
-        return Screen(img, tiles, fragments(img, dim, size, tiles), tray, buttons)
+        return Screen(img, tiles, fragments(img, dim, size, tiles), if (hint == null) findTray(img, box, size) else tray, buttons)
     }
 
     // ------------------------------------------------------------------ tiles
@@ -91,6 +94,37 @@ object ScreenReader {
             val same = hits.filter { abs(it.x - b.x) <= 6 && abs(it.y - b.y) <= 6 && it.score > b.score - 0.05f }
             Hit(same.map { it.x }.average().roundToInt(), same.map { it.y }.average().roundToInt(), free, b.score)
         }
+    }
+
+    /**
+     * In levels with big tiles the tray lies on the upper part of the first row; it ends at [edge]. The sides and the lower
+     * end of such tiles can be seen, and they are in line with the others.
+     */
+    private fun under(img: PixelImage, tray: Tray, edge: Int, s: Size, found: List<Hit>): List<Hit> {
+        val t = maxOf(2, s.w / 24); val c = s.w / 7; val gap = maxOf(3, s.w / 14)
+        val end = edge + s.h + gap + t + 2; val top = edge + 2
+        val masks = listOf(
+            Mask(img, 0, edge, img.width, end) { r, g, b -> minOf(r, g, b) >= 206 } to true,
+            Mask(img, 0, edge, img.width, end) { r, g, b -> val hi = maxOf(r, g, b); val lo = minOf(r, g, b); lo >= 108 && hi <= 162 && hi - lo <= 30 } to false,
+        )
+        fun inLine(d: Float, pitch: Float) = abs(d / pitch * 2 - (d / pitch * 2).roundToInt()) * pitch / 2 < s.w * 0.09f
+        val hits = ArrayList<Hit>()
+        for ((m, free) in masks) for (y in edge - (s.h * 0.48f).toInt() until edge) for (x in maxOf(0, tray.x - s.w) until minOf(img.width - s.w - gap - t, tray.x + tray.w)) {
+            val high = y + s.h - c - top
+            val right = m.share(x + s.w - 3 - t, top, t, high); if (right < FRAME_MIN) continue
+            val left = m.share(x + 3, top, t, high); if (left < FRAME_MIN) continue
+            val lower = m.share(x + c, y + s.h - 3 - t, s.w - 2 * c, t); if (lower < FRAME_MIN || left + right + lower < (if (found.isEmpty()) 2.6f else 2.2f)) continue
+            val rimRight = 1 - m.share(x + s.w + gap, top, t, high); val rimBelow = 1 - m.share(x + c, y + s.h + gap, s.w - 2 * c, t)
+            if (rimRight < 0.85f || rimBelow < 0.85f) continue
+            if (found.isNotEmpty() && found.none { inLine((it.x - x).toFloat(), s.w * PITCH_X) && inLine((it.y - y).toFloat(), s.h * PITCH_Y) }) continue
+            hits += Hit(x, y, free, left + right + lower + rimRight + rimBelow)
+        }
+        val out = ArrayList<Hit>()
+        for (h in hits.sortedByDescending { it.score }) if ((found + out).none { overlap(it, h, s) > 0.12f }) {
+            val same = hits.filter { it.free == h.free && abs(it.x - h.x) <= 6 && abs(it.y - h.y) <= 6 && it.score > h.score - 0.05f }
+            out += Hit(same.map { it.x }.average().roundToInt(), same.map { it.y }.average().roundToInt(), h.free, h.score)
+        }
+        return out
     }
 
     /**
@@ -176,37 +210,55 @@ object ScreenReader {
 
     // ------------------------------------------------------------------ tray
 
-    /** The dark box at the top, with [Tray.slots] of the same width. */
-    fun findTray(img: PixelImage, known: Tray? = null): Tray? {
+    /**
+     * The dark box at the top with its [SLOTS] places. On some screens the tiles in it are as high as the box and hide most of
+     * its inside, so it is found by its rim. [tile]: size of the faces on the board; the ones in the tray are smaller.
+     */
+    fun findTray(img: PixelImage, known: Tray? = null, tile: Size? = null): Tray? {
         val m = Mask(img, 0, 0, img.width, img.height / 4) { r, g, b -> r in 28..100 && g < 22 && b < 24 }
-        val seen = m.parts(img.width / 12).filter { it.w > img.width * 0.3f && it.w < img.width * 0.95f && it.w / it.h.toFloat() in 2f..7f }.maxByOrNull { it.w * it.h }
-        val box = when {
-            known == null -> seen ?: return null
+        val box = if (known != null) {
             // still there? the pieces between the tiles are dark
-            m.share(known.x, known.y, known.w, known.h) < 0.12f -> return null
-            else -> Part(known.x, known.y, known.w, known.h, 0)
-        }
-        val n = (box.w / (box.h * SLOT)).roundToInt().coerceIn(3, 8)
-        val first = box.h * 0.155f; val pitch = box.h * 0.655f
-        val w = box.h * 0.476f; val h = box.h * 0.612f; val y = box.y + box.h * 0.148f
+            if (m.share(known.x, known.y, known.w, known.h) < 0.12f) return null
+            Part(known.x, known.y, known.w, known.h, 0)
+        } else trayBox(img, m) ?: return null
+        val pitch = box.w * SLOT; val cy = box.y + box.h * 0.505f
+        fun cx(i: Int) = box.x + box.w / 2f + pitch * (i - (SLOTS - 1) / 2f)
+        val w = tile?.let { it.w * TRAY_SCALE } ?: (box.h * 0.476f); val h = tile?.let { it.h * TRAY_SCALE } ?: (box.h * 0.612f)
         val white = Mask(img, 0, 0, img.width, img.height / 4) { r, g, b -> minOf(r, g, b) >= 225 }
         // an empty slot is dark. Not "a tile is white": the round button that phones let float over everything may lie on it
         val dark = Mask(img, 0, 0, img.width, img.height / 4) { r, g, b -> r < 110 && g < 30 && b < 30 }
-        val taken = (0 until n).filter { i -> dark.share((box.x + first + pitch * i).toInt(), y.toInt(), w.toInt(), h.toInt()) <= 0.5f }
+        // only the middle of the slot: tiles may be wider than their slot
+        val taken = (0 until SLOTS).filter { i -> dark.share((cx(i) - pitch * 0.25f).toInt(), (cy - box.h * 0.3f).toInt(), (pitch * 0.5f).toInt(), (box.h * 0.6f).toInt()) <= 0.5f }
+        // the rim is on the right and below, so the face is a bit left of and above the middle
+        fun x(i: Int) = cx(i) - w * 0.59f
+        val y = cy - h * 0.585f
         // where exactly: the white part around the middle of the slot
         val exact = taken.associateWith { i ->
-            val x = box.x + first + pitch * i
-            white.box((x - pitch * 0.12f).toInt(), (y - h * 0.12f).toInt(), (w + pitch * 0.24f).toInt(), (h * 1.24f).toInt())
+            white.box((x(i) - w * 0.16f).toInt(), (y - h * 0.12f).toInt(), (w * 1.32f).toInt(), (h * 1.24f).toInt())
                 ?.takeIf { abs(it.w - w) <= w * 0.08f && abs(it.h - h) <= h * 0.06f }
         }
         val good = exact.values.filterNotNull()
-        val slots = (0 until n).map { i ->
+        val slots = (0 until SLOTS).map { i ->
             val p = exact[i]
             if (i !in taken) null
             else if (p != null) Face.read(img, p.x.toFloat(), p.y.toFloat(), p.w.toFloat(), p.h.toFloat(), 1f)
-            else Face.read(img, box.x + first + pitch * i, good.map { it.y }.minOrNull()?.toFloat() ?: y, w, good.map { it.h }.maxOrNull()?.toFloat() ?: h, 1f)
+            else Face.read(img, x(i), good.map { it.y }.minOrNull()?.toFloat() ?: y, w, good.map { it.h }.maxOrNull()?.toFloat() ?: h, 1f)
         }
         return Tray(box.x, box.y, box.w, box.h, slots)
+    }
+
+    /** The inside of the tray. Its shape is always the same and it is in the middle of the screen. */
+    private fun trayBox(img: PixelImage, dark: Mask): Part? {
+        fun fits(p: Part, ratio: Float) = p.w in (img.width * 0.25f).toInt()..(img.width * 0.6f).toInt() && abs(p.w / p.h.toFloat() - ratio) < ratio * 0.05f && abs(p.cx - img.width / 2f) < img.width * 0.015f
+        dark.parts(img.width / 12).filter { fits(it, 2.83f) }.maxByOrNull { it.w }?.let { return it }
+        val rim = Mask(img, 0, 0, img.width, img.height / 4) { r, g, b -> r in 28..148 && g < 44 && b < 41 }
+        val parts = rim.parts(img.width / 12)
+        val whole = parts.filter { fits(it, 2.44f) }.maxByOrNull { it.w }
+        // wide tiles may cut through the rim; its height is enough then
+        val p = whole ?: parts.filter { it.h in img.width / 10..img.width / 5 && it.w > it.h * 1.1f && it.w < it.h * 2.55f && abs(it.cx - img.width / 2f) < it.h * 2.55f / 2 - it.w / 2f + 1 }.maxByOrNull { it.area } ?: return null
+        val w = p.h * 2.45f * 0.935f; val h = p.h * 0.808f
+        if (whole == null) return Part(((img.width - w) / 2).roundToInt(), (p.y + p.h * 0.068f).roundToInt(), w.roundToInt(), h.roundToInt(), 0)
+        return Part((p.cx - w / 2).roundToInt(), (p.y + p.h * 0.068f).roundToInt(), w.roundToInt(), h.roundToInt(), 0)
     }
 
     // ------------------------------------------------------------------ dialogs
@@ -230,7 +282,11 @@ object ScreenReader {
     /** What is printed may touch the frame on one side (the kite, the lowest canes of the nine). */
     private const val FRAME_MIN = 0.28f
     private const val FRAME_SUM = 3f
-    private const val SLOT = 0.7f
+    private const val SLOTS = 4
+    /** From one slot of the tray to the next, in widths of the box. */
+    private const val SLOT = 0.2306f
+    /** Faces in the tray against faces on the board. */
+    private const val TRAY_SCALE = 0.66f
     /** From one tile to the next, in sizes of the face. */
     const val PITCH_X = 1.178f
     const val PITCH_Y = 1.142f

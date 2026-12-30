@@ -6,7 +6,7 @@ import kotlin.math.abs
  * What is printed on a tile: a small picture in which the tile itself is 1.0, so that dimmed tiles
  * and the smaller tiles in the tray look the same as bright ones on the board.
  */
-class Face(val px: FloatArray) {
+class Face(val px: FloatArray, /** The rows above this one can't be seen. */ val from: Int = 0) {
 
     /**
      * 0 = same picture. Pictures are compared in patches and the worst patches count, because some tiles differ only
@@ -25,9 +25,13 @@ class Face(val px: FloatArray) {
         return fine
     }
 
-    private fun at(o: Face, dx: Int, dy: Int, worst: Int, skip: Int, limit: Float): Float {
-        val top = FloatArray(worst + skip); var sum = 0f
-        for (py in 0 until ROWS) for (px0 in 0 until COLUMNS) {
+    private fun at(o: Face, dx: Int, dy: Int, most: Int, skip: Int, limit: Float): Float {
+        // the first row of patches that both show; with fewer patches fewer bad ones count
+        val hidden = maxOf(from, o.from - dy); var first = 0
+        while (first < ROWS - 2 && EDGE + first * P < hidden) first++
+        val worst = maxOf(2, most * (ROWS - first) / ROWS)
+        val top = FloatArray(worst + skip * (ROWS - first) / ROWS); var sum = 0f; val extra = top.size - worst
+        for (py in first until ROWS) for (px0 in 0 until COLUMNS) {
             var s = 0f
             for (y in EDGE + py * P until EDGE + py * P + P) {
                 var i = (y * W + EDGE + px0 * P) * 3; var j = ((y + dy) * W + EDGE + px0 * P + dx) * 3
@@ -37,7 +41,7 @@ class Face(val px: FloatArray) {
             // keep the highest ones, sorted
             if (d <= top.last()) continue
             for (k in top.indices) if (d > top[k]) { val t = top[k]; top[k] = d; d = t }
-            sum = 0f; for (k in skip until top.size) sum += top[k]
+            sum = 0f; for (k in extra until top.size) sum += top[k]
             if (sum / worst >= limit) return limit
         }
         return sum / worst
@@ -86,7 +90,7 @@ class Face(val px: FloatArray) {
         }
 
         /** Reads the face in the box [x], [y], [w], [h] (without the rim of the tile). [light]: 1 or [DIM], null = unknown. */
-        fun read(img: PixelImage, x: Float, y: Float, w: Float, h: Float, light: Float? = null): Face {
+        fun read(img: PixelImage, x: Float, y: Float, w: Float, h: Float, light: Float? = null, from: Int = 0): Face {
             val out = FloatArray(W * H * 3)
             for (v in 0 until H) for (u in 0 until W) {
                 // average over the area, with fractions of pixels at its edges
@@ -112,7 +116,7 @@ class Face(val px: FloatArray) {
                 val white = light?.times(WHITE) ?: FloatArray(W * H) { out[it * 3 + c] }.let { s -> s.sort(); s[(s.size * 0.85f).toInt()].coerceAtLeast(1f) }
                 for (i in 0 until W * H) out[i * 3 + c] = (out[i * 3 + c] / white).coerceAtMost(1.05f)
             }
-            return Face(smooth(out))
+            return Face(smooth(out), from)
         }
     }
 }

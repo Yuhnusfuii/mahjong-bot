@@ -17,7 +17,8 @@ fun main() {
     fun face(frame: String, x: Int, y: Int) = Frames.read(frame).tiles.first { abs(it.x - x) < 7 && abs(it.y - y) < 7 }.face
     val faces = listOf(
         "MUM" to s.tiles.first { Frames.type(it) == "mum" }.face, "MUM_BRIGHT" to face("h0364", 317, 1063), "BAMBOO" to s.tiles.first { Frames.type(it) == "bamboo" }.face,
-        "ORCHID" to face("h0364", 137, 850), "PLUM" to face("h0090", 47, 637), "SPRING" to face("h0364", 225, 746), "SUMMER" to face("h0364", 407, 531), "ONE" to one, "TWO" to two,
+        "ORCHID" to face("h0364", 137, 850), "PLUM" to face("h0090", 47, 637), "SPRING" to face("h0364", 225, 746), "SUMMER" to face("h0364", 407, 531),
+        "FALL" to face("m9", 318, 740), "WINTER" to face("m9", 498, 740), "ONE" to one, "TWO" to two, "THREE" to Frames.image("m8end").let { Shuffle.badge(it, Shuffle.buttons(it)[2]) },
     )
     println("decode error " + faces.maxOf { (_, f) -> f.distance(Face.decode(f.encode())) })
     File("core/src/main/kotlin/com/mahjongbot/core/vision/Flowers.kt").writeText("""package com.mahjongbot.core.vision
@@ -27,9 +28,9 @@ object Flowers {
     /** Flowers match each other although they look different. */
     val all: List<Face> by lazy { listOf(MUM, MUM_BRIGHT, BAMBOO, ORCHID, PLUM).map(Face::decode) }
 
-    /** So do the seasons. Autumn and winter were never seen. */
-    val seasons: List<Face> by lazy { listOf(SPRING, SUMMER).map(Face::decode) }
+    /** So do the seasons. */
+    val seasons: List<Face> by lazy { listOf(SPRING, SUMMER, FALL, WINTER).map(Face::decode) }
 
-    // ONE and TWO are the numbers on the shuffle button
-""" + faces.joinToString("") { (n, f) -> "\n    ${if (n == "ONE" || n == "TWO") "" else "private "}const val $n =\n${text(f)}\n" } + "}\n")
+    // ONE, TWO and THREE are numbers on the shuffle button
+""" + faces.joinToString("") { (n, f) -> "\n    ${if (n in setOf("ONE", "TWO", "THREE")) "" else "private "}const val $n =\n${text(f)}\n" } + "}\n")
 }

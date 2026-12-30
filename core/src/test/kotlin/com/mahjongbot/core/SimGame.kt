@@ -81,6 +81,9 @@ class SimGame(
     var games = 1; private set
     var shots = 0; private set
     var ignored = 0; private set
+    /** Taps while the tray was full of vanishing tiles: the game lifts the tile and puts it back. */
+    var refused = 0; private set
+    private var lifted: Level.Cell? = null; private var liftedAt = 0L
     var taps = 0; private set
     var adsTouched = 0; private set
     /** How often the shuffle button was used in this game. */
@@ -109,16 +112,17 @@ class SimGame(
             return
         }
         if (y > 1340) {
-            // two in every game, but the picture always shows 2, so a third use would be a mistake of the bot
-            if (x in 445f..560f && y < 1475 && shuffled < 2) { shuffled++; val t = rest.map { it.type }.shuffled(r); rest = rest.mapIndexed { i, c -> Level.Cell(c.hx, c.hy, c.z, t[i]) } }
+            // three in every game, but the picture always shows 2, so a fourth use would be a mistake of the bot
+            if (x in 445f..560f && y < 1475 && shuffled < 3) { shuffled++; val t = rest.map { it.type }.shuffled(r); rest = rest.mapIndexed { i, c -> Level.Cell(c.hx, c.hy, c.z, t[i]) } }
             else adsTouched++
             return
         }
         if (r.nextDouble() < lose) return
         val c = rest.filter { x >= px(it) && x < px(it) + Sprites.W && y >= py(it) && y < py(it) + Sprites.H }.maxByOrNull { it.z } ?: return
         if (!level.free(c, rest)) { ignored++; return }
-        rest = rest.filter { it !== c }
         flying.removeAll { it.goneAt < time }
+        if (flying.size >= 4) { refused++; lifted = c; liftedAt = time; return }
+        rest = rest.filter { it !== c }
         val waiting = flying.filter { it.goneAt == Long.MAX_VALUE }
         val slot = (0..3).first { s -> flying.none { it.slot == s } || s == 3 }
         val f = Fly(c, time, slot); flying += f
@@ -144,7 +148,8 @@ class SimGame(
             g.drawImage(Sprites.empty, 0, 0, null)
             for (c in rest.sortedWith(compareBy({ it.z }, { it.hy }, { it.hx }))) {
                 val s = (if (level.free(c, rest)) Sprites.bright else Sprites.dim).getValue(names[c.type])
-                g.drawImage(s, px(c).roundToInt(), py(c).roundToInt(), null)
+                if (c === lifted && time - liftedAt < 450) g.drawImage(s, px(c).roundToInt() - 4, py(c).roundToInt() - 5, 95, 115, null)
+                else g.drawImage(s, px(c).roundToInt(), py(c).roundToInt(), null)
             }
             for (f in flying) if (time < f.goneAt) {
                 val k = ((time - f.from) / 480f).coerceIn(0f, 1f); val tx = 227 + 68.5f * f.slot; val ty = 132f
@@ -196,5 +201,5 @@ class Player(val game: SimGame, private val limitMs: Long = 400_000, private val
     override suspend fun beforeTaps() = Unit
     override suspend fun afterTaps() = Unit
     fun play(): Player { runBlocking { try { BotEngine(this@Player, this@Player) { game }.auto() } catch (_: Over) { } }; return this }
-    override fun toString() = "left ${game.left}, games ${game.games}, taps ${game.taps}, ignored ${game.ignored}, shots ${game.shots}, ${game.now()} ms"
+    override fun toString() = "left ${game.left}, games ${game.games}, taps ${game.taps}, ignored ${game.ignored}, refused ${game.refused}, shots ${game.shots}, ${game.now()} ms"
 }

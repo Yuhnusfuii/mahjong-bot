@@ -35,5 +35,5 @@
     <string name="allow_unknown_apps">Hãy cho phép \"Cài ứng dụng không rõ nguồn gốc\" rồi quay lại / Allow \"Install unknown apps\", then come back</string>
     <string name="tap_gap_hint">Nhỏ hơn = nhanh hơn. Nếu game hay bỏ lỡ lần chạm thì tăng lên. / Smaller = faster. Increase it if the game misses taps.</string>
     <string name="auto_restart">Thua thì tự chơi lại / Restart after a lost game</string>
-    <string name="use_shuffle">Bí thì tự xáo bài khi nút còn số 2 / Shuffle when stuck (only while the button shows 2)</string>
+    <string name="use_shuffle">Bí thì tự xáo bài khi nút còn số 1, 2, 3 / Shuffle when stuck (only while the button shows 1, 2 or 3)</string>
 </resources>

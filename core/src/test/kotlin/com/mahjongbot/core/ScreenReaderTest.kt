@@ -66,6 +66,38 @@ class ScreenReaderTest {
         }
     }
 
+    /** Another screen (9:16): the tray is smaller there, and in level 3 the tiles are so big that they cut through its rim. */
+    @Test fun trayFullOfBigTiles() {
+        for ((n, tiles) in listOf("m1" to 24, "m2" to 34, "m3" to 12)) { val s = Frames.read(n); assertEquals(n, tiles, s.tiles.size); assertEquals(n, 4, s.tray!!.slots.size); assertTrue(n, s.playing) }
+        val s = Frames.read("m3"); val faces = Faces()
+        assertEquals(listOf(true, false, false, true), s.tray!!.slots.map { it != null })
+        fun type(x: Int, y: Int) = faces.type(s.tiles.first { abs(it.x - x) < 6 && abs(it.y - y) < 6 }.face)
+        val dragon = type(37, 337); val bamboo = type(361, 593)
+        assertEquals(listOf(dragon, bamboo), faces.tray(s.tray!!.full, setOf(dragon, bamboo, type(253, 209), type(359, 846))))
+        assertEquals("the level is won: Continue leads to the next one", true, BotEngine.dialogButton(Frames.read("mwin").buttons)?.green)
+        assertEquals("the level is lost: Restart", true, BotEngine.dialogButton(Frames.read("mlost").buttons)?.green)
+    }
+
+    /** In a level with big tiles the tray lies on half of the first row. */
+    @Test fun tilesUnderTheTray() {
+        val s = Frames.read("m10"); val faces = Faces(); assertEquals(27, s.tiles.size)
+        fun at(x: Int, y: Int) = s.tiles.single { abs(it.x - x) < 6 && abs(it.y - y) < 6 }
+        val types = s.tiles.associateWith { faces.type(it.face) }
+        assertTrue(at(209, 150).free); assertTrue(!at(311, 153).free); assertTrue(at(412, 150).free)
+        assertEquals("plum", Faces.FLOWER, types[at(209, 150)]); assertEquals("circles", types[at(311, 270)], types[at(311, 153)]); assertEquals("panda", types[at(310, 632)], types[at(412, 150)])
+        // stuck without the dragon below the tray, which matches the one in it
+        val b = Frames.read("m10b"); val dragon = faces.type(b.tiles.single { abs(it.x - 414) < 6 && it.y < 160 }.face)
+        assertEquals(dragon, faces.tray(b.tray!!.full, b.tiles.map { faces.type(it.face) }.toSet())[0])
+        // the last tile of a level
+        assertEquals(1, ScreenReader.read(Frames.image("m8end"), ScreenReader.Size(86, 104)).tiles.count { it.free })
+    }
+
+    @Test fun seasonsAndShuffles() {
+        val s = Frames.read("m9"); val faces = Faces()
+        assertEquals("fall and winter", 2, s.tiles.count { faces.type(it.face) == Faces.SEASON })
+        assertNotNull("three left", Shuffle.find(Frames.image("m8end")))
+    }
+
     @Test fun dialogs() {
         val lost = Frames.read("f1248"); assertTrue(!lost.playing)
         val no = BotEngine.dialogButton(lost.buttons)!!

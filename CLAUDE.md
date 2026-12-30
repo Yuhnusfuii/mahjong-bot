@@ -17,12 +17,16 @@ The tests let the bot play drawn games and take minutes if an emulator runs at t
 `tools/`, `adb reverse` the port, open it in Chrome on an emulator, tap an empty place (full screen), press Auto. Start the
 emulator with `-no-snapshot -gpu swiftshader_indirect`; loading its snapshot crashes it.
 
+The real game (`gg.dolly.mahjongmania`) is installed in the user's MuMu Player (Android 15, 900 x 1600): `adb connect 127.0.0.1:16384`, install the
+APK, set `enabled_accessibility_services` again after every install, start the floating panel, tap Auto, follow `logcat -s MahjongBot`.
+Never tap ads. MuMu's graphics froze once while an ad was shown (`screencap` hangs); only a restart of MuMu helps.
+
 ## Map
 
 | Path | Role |
 |---|---|
 | `core/` (plain JVM) | `vision/ScreenReader` screenshot → tiles, covered fragments, tray, dialog buttons; `vision/Face` compares what is printed on tiles; `vision/Shuffle` the shuffle button; `vision/Flowers` generated pictures; `game/Board` who blocks whom; `game/Heights` how high the piles are, from what is bright; `game/Solver` beam search; `bot/BotEngine` main loop; `bot/Faces` numbers for faces; `bot/Deal` remembers the piles |
-| `core/src/test` | `SimGame` = drawn game with a virtual clock; `Level` = rules without pictures; mains: `Frames` (what is read from the videos, distances of faces), `Check` (reader against the truth), `Watch` (24 games), `Sweep`, `Tune` (solver weights), `MakeFaces` (writes `Flowers.kt`), `MakeWeb` (writes `tools/pictures.js`); `resources/frames/f*` frames of the video of level 2, `h*` of level 13 (labelled in `Frames.level13`) |
+| `core/src/test` | `SimGame` = drawn game with a virtual clock; `Level` = rules without pictures; mains: `Frames` (what is read from the videos, distances of faces), `Check` (reader against the truth), `Watch` (24 games), `Sweep`, `Tune` (solver weights), `MakeFaces` (writes `Flowers.kt`), `MakeWeb` (writes `tools/pictures.js`); `resources/frames/f*` frames of the video of level 2, `h*` of level 13 (labelled in `Frames.level13`), `m*` levels between 1 and about 13 and dialogs (numbers in the names are guesses) on MuMu Player |
 | `app/` | `service/` (accessibility, overlay), `MainActivity`, `update/AppUpdater`, `Images` (debug drawing, reports) |
 
 ## Game rules
@@ -39,16 +43,26 @@ Seen in the video of level 13 (played by version 1.0.0, which lost):
   Nothing of the lower tile can be seen, but a bright tile with neighbours on both sides must be higher than one of them.
 - The rim of a higher tile covers some pixels of the left/upper edge of dark neighbours (`ScreenReader.beside`).
 - Flowers (mum, bamboo, orchid, plum) and seasons (spring, summer) are there once each, so they surely match within their group.
-- The shuffle button counts 2 → 1 and leaves the tray as it is. The button left of it is "undo" (shows 5), unused so far.
+- The shuffle button counts down (3, 2, 1 seen) and leaves the tray as it is; Restart fills it up. Left of it is "undo", unused so far.
 - The user's phone has a round floating button that lies on the second slot of the tray.
 
-Assumed, never seen: that the same level is dealt the same way again, autumn and winter, layers shifted by half a tile, the
-shuffle button at 0, the screen after a won level.
+Seen in the real game on MuMu (from level 1 to about 13, version 1.1.0 and later):
+
+- **The tray refuses tiles while 4 are in it, and a pair that is vanishing still counts** (~1 s after its second tap). The tapped tile is
+  lifted and put back; 1.1.0 thought it was gone and lost. `SimGame` does the same (`refused`).
+- The same level is dealt the same way again. Mum and bamboo match; autumn and winter exist.
+- The size of the tiles depends on the level, the size of the tray on the screen. Big tiles are as high as the inside of the tray,
+  overlap each other in it and cut through its rim. Slots keep their places when a pair vanishes, there are gaps.
+- The first row may lie half below the tray (`ScreenReader.under`, `Face.from`).
+- Won: "Home" (red) / "Continue" (green) at the place of "Home" / "Restart". It leads to the next level. Interstitial ads close themselves or
+  wait for the user; the bot just waits.
+
+Assumed, never seen: layers shifted by half a tile, the shuffle button at 0.
 
 ## Don't break
 
-- Never tap "Continue" or the ad. `BotEngine.dialogButton` checks colors, order, sizes and distances. The shuffle button is only
-  used while it shows "2" or "1" (0 may play an ad), and only if nothing can be taken any more: "not solved" mostly means that
+- Never tap the "Continue" of a lost game (alone or above "No, thanks") or an ad. `BotEngine.dialogButton` checks colors, order, sizes and distances. The shuffle button is only
+  used while it shows "1", "2" or "3" (0 may play an ad), and only if nothing can be taken any more: "not solved" mostly means that
   tiles are hidden.
 - Cat and wolf differ by only ~0.10; the nearest equal face is mostly closer than 0.07 (`Faces.LIMIT` 0.092). More blur in `Face`
   makes them equal: 1.0.0 lost because of that. Check with `Frames` after changes; `Flowers.kt` must be made again then.

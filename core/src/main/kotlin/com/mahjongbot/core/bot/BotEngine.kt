@@ -59,6 +59,10 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
     private var losses = 0
     private var shuffles = 0
     private var missed = 0
+    /** The dialog after a lost game was there; else "Home" and a green button mean that the level is won. */
+    private var lost = false
+    /** When the tiles of pairs that are vanishing will be gone. Until then they need their places in the tray. */
+    private val vanishing = ArrayList<Long>()
     /** What the bot has put into the tray; null = unknown. More reliable than the small pictures. */
     private var memory: List<Int>? = null
     /** Nobody has checked yet if these taps have worked. */
@@ -95,18 +99,17 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
         play(p, 1)
     }
 
-    private fun begin() { expected = -1; memory = null; unchecked = emptyList(); fresh = true; size = null; box = null; missed = 0; losses = 0 }
+    private fun begin() { expected = -1; memory = null; unchecked = emptyList(); fresh = true; size = null; box = null; missed = 0; losses = 0; lost = false; vanishing.clear() }
 
     private fun need() = device() ?: throw IllegalStateException("Dịch vụ trợ năng chưa bật / Accessibility service is off")
 
     // ------------------------------------------------------------------ looking
 
-    private suspend fun look(known: Boolean = false): Screen? {
+    private suspend fun look(): Screen? {
         ui.beforeCapture()
         val img = try { need().screenshot() } finally { ui.afterCapture() }
         if (img == null) { need().pause(300); return null }
-        // the place of the tray only helps while tiles are flying
-        val s = ScreenReader.read(img, size, if (known) box else null)
+        val s = ScreenReader.read(img, size, box)
         if (s.tray != null) box = s.tray
         return s
     }
@@ -217,9 +220,15 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
         val taps = plan.taps.take(most)
         val tray = ArrayList(p.tray.toList()); val raw = ArrayList(p.rawTray)
         val gone = HashSet<Int>()
-        var at = 0
+        var at = 0; var sure = true
         while (at < taps.size) {
-            val batch = taps.subList(at, at + batch(p, taps, at, tray))
+            // the game refuses tiles while the tray is full, even if a pair in it is about to vanish
+            while (true) {
+                vanishing.removeAll { it <= dev.now() }
+                if (tray.size + 2 * vanishing.size < p.capacity || vanishing.isEmpty()) break
+                dev.pause((vanishing.minOrNull()!! - dev.now()).coerceAtLeast(20))
+            }
+            val batch = taps.subList(at, at + batch(p, taps, at, tray, if (sure) 0 else 1))
             ui.show(p.screen, taps.subList(at, minOf(taps.size, at + 4)).map { p.board.tiles[it].run { x + w / 2f to y + h / 2f } })
             ui.beforeTaps()
             try {
@@ -230,14 +239,14 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
                 gone += i
                 p.board.tiles[i].run { deal.take(x, y) }
                 val t = p.board.tiles[i].type; val k = tray.indexOf(t)
-                if (k >= 0) { tray.removeAt(k); raw.removeAt(k) } else { tray += t; raw += p.raw[i] }
+                if (k >= 0) { tray.removeAt(k); raw.removeAt(k); vanishing += lastTap + GONE_MS } else { tray += t; raw += p.raw[i] }
             }
             expected = tray.size; memory = ArrayList(raw)
             unchecked = batch.map { Tap(p.board.tiles[it].x, p.board.tiles[it].y, p.raw[it]) }
             at += batch.size
             if (at == taps.size) break
             dev.pause(LIFT_MS)
-            if (!worked(p, batch, gone, tray.size)) return
+            sure = when (worked(p, batch, gone, tray.size)) { Result.FAILED -> return; Result.SURE -> true; Result.LIKELY -> false }
             unchecked = emptyList()
         }
         if (plan.complete && most == Int.MAX_VALUE) {
@@ -250,16 +259,20 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
         }
     }
 
-    /** How many taps can be made without looking: the tray must not get full even if some of them are lost. */
-    private fun batch(p: Position, taps: List<Int>, from: Int, tray: List<Int>): Int {
+    /**
+     * How many taps can be made without looking: the tray must not get full even if some of them are lost. [doubt]: earlier taps that
+     * may be lost too.
+     */
+    private fun batch(p: Position, taps: List<Int>, from: Int, tray: List<Int>, doubt: Int): Int {
         var k = 1
-        while (k < MAX_BATCH && from + k < taps.size) {
+        // all the tiles are in the tray for a while, also the pairs
+        while (k < MAX_BATCH && from + k < taps.size && tray.size + 2 * vanishing.size + k < p.capacity) {
             for (made in 0 until (1 shl (k + 1))) {
                 val t = ArrayList(tray)
                 for (i in 0..k) if (made shr i and 1 == 1) {
                     val type = p.board.tiles[taps[from + i]].type
                     if (!t.remove(type)) t += type
-                    if (t.size >= p.capacity) return k
+                    if (t.size + doubt >= p.capacity) return k
                 }
             }
             k++
@@ -267,13 +280,19 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
         return k
     }
 
-    /** Are the tiles really gone, and is everything else as it should be? If not, plan again. */
-    private suspend fun worked(p: Position, batch: List<Int>, gone: Set<Int>, inTray: Int): Boolean {
+    private enum class Result { SURE, LIKELY, FAILED }
+
+    /**
+     * Are the tiles really gone, and is everything else as it should be? If not, plan again. The more is in the tray, the more
+     * depends on it: then wait until everything has landed and count.
+     */
+    private suspend fun worked(p: Position, batch: List<Int>, gone: Set<Int>, inTray: Int): Result {
         val dev = need(); val w = p.board.w; val h = p.board.h
         var newBefore = emptyList<SeenTile>()
-        repeat(3) { attempt ->
-            val s = look(known = true) ?: return false
-            if (s.buttons.isNotEmpty()) return false
+        var attempt = -1; val count = inTray >= 2
+        while (++attempt < 3 || count && attempt < 9 && dev.now() - lastTap < GONE_MS + 700) {
+            val s = look() ?: return Result.FAILED
+            if (s.buttons.isNotEmpty()) return Result.FAILED
             // still the same tile? what lay below it is at the same place now
             fun there(i: Int): Boolean {
                 val t = p.board.tiles[i]; val now = s.tiles.firstOrNull { it.free && Heights.near(it.x, it.y, t.x, t.y) } ?: return false
@@ -284,13 +303,15 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
             }
             val still = batch.filter(::there)
             val tray = s.tray
+            val exact = tray != null && tray.full.size == inTray
+            if (count && !exact) { dev.pause(60); continue }
             if (still.isEmpty() && tray != null) {
                 // more in the tray than there should be: something didn't vanish
-                val flying = if (dev.now() - lastTap < LAND_MS + VANISH_MS) batch.size + 1 else 0
+                val flying = maxOf(if (dev.now() - lastTap < LAND_MS + VANISH_MS) batch.size + 1 else 0, 2 * vanishing.count { it + 200 > dev.now() })
                 if (tray.full.size > inTray + flying) {
                     // pairs vanish later on a slow phone
-                    if (attempt < 2) { dev.pause(130); return@repeat }
-                     ui.trace("tray has ${tray.full.size} instead of $inTray"); return false }
+                    if (attempt < 2) { dev.pause(130); continue }
+                     ui.trace("tray has ${tray.full.size} instead of $inTray"); return Result.FAILED }
                 // tiles that fly by hide some, but not many
                 val lost = p.board.tiles.indices.count { i -> i !in gone && !p.board.tiles[i].covered && s.tiles.none { t -> Heights.near(t.x, t.y, p.board.tiles[i].x, p.board.tiles[i].y) } }
                 // tiles nobody knew of: at a new place, or below one that was taken
@@ -299,17 +320,18 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
                     if (pile.isEmpty()) p.board.tiles.any { abs(t.x - it.x) < w / 2 && abs(t.y - it.y) < h / 2 } else pile.all { it in gone || p.board.tiles[it].type == Tile.UNKNOWN }
                 }
                 // a tile that flies by looks new too, but it doesn't stay where it is
-                if (new.any { t -> newBefore.any { abs(it.x - t.x) <= 3 && abs(it.y - t.y) <= 3 } }) { ui.trace("${new.size} tiles came to light"); return false }
-                if (new.isNotEmpty() && attempt < 2) { newBefore = new; dev.pause(60); return@repeat }
-                if (lost <= MAX_LOST || attempt == 2) { missed = 0; return lost <= MAX_LOST }
+                if (new.any { t -> newBefore.any { abs(it.x - t.x) <= 3 && abs(it.y - t.y) <= 3 } }) { ui.trace("${new.size} tiles came to light"); return Result.FAILED }
+                if (new.isNotEmpty() && attempt < 2) { newBefore = new; dev.pause(60); continue }
+                if (lost <= MAX_LOST || attempt >= 2) { missed = 0; return if (lost > MAX_LOST) Result.FAILED else if (exact) Result.SURE else Result.LIKELY }
             }
             if (attempt == 2) ui.trace("taps without effect: $still")
+            if (attempt >= 2 && !count) break
             dev.pause(130)
         }
         missed++; expected = -1; memory = null
         if (missed >= 4) ui.status("⚠ Game không nhận chạm / The game ignores the taps")
         if (missed >= 4) dev.pause(1500)
-        return false
+        return Result.FAILED
     }
 
     // ------------------------------------------------------------------ when it goes wrong
@@ -354,7 +376,7 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
         lastTap = need().now()
     }
 
-    /** The two dialogs after a lost game. Never touches "Continue": it plays an ad. */
+    /** The two dialogs after a lost game, and the one after a won level. Never touches the "Continue" that plays an ad. */
     private suspend fun handleDialog(s: Screen): Boolean {
         val b = dialogButton(s.buttons) ?: return false
         if (!tuning.autoRestart || losses >= MAX_LOSSES) return false
@@ -363,7 +385,10 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
         val again = look() ?: return false
         val c = dialogButton(again.buttons) ?: return true
         if (c.green != b.green || abs(c.cx - b.cx) > 6 || abs(c.cy - b.cy) > 6) return true
-        if (c.green) { losses++; ui.status("🔁 Chơi lại (lần ${losses + 1}) / Trying again") } else ui.status("💀 Thua / Lost")
+        if (!c.green) { lost = true; ui.status("💀 Thua / Lost") }
+        else if (lost) { lost = false; losses++; ui.status("🔁 Chơi lại (lần ${losses + 1}) / Trying again") }
+        else { losses = 0; size = null; ui.status("➡️ Sang màn sau / Next level") }
+        vanishing.clear()
         expected = -1; fresh = true; memory = null
         tap(c.cx * again.scale, c.cy * again.scale)
         need().pause(1200)
@@ -376,15 +401,18 @@ class BotEngine(private val tuning: Tuning, private val ui: Ui, private val devi
         private const val MAX_BATCH = 3
         private const val MAX_LOST = 3
         private const val MAX_LOSSES = 15
-        private const val MAX_SHUFFLES = 2
+        private const val MAX_SHUFFLES = 3
         /** Measured in the video: a tile lifts at once, flies for ~0.5 s, and a pair is gone ~0.5 s later. */
         private const val LIFT_MS = 170L
         private const val LAND_MS = 650L
         private const val VANISH_MS = 650L
+        /** From the second tap of a pair until its places in the tray are free. */
+        private const val GONE_MS = 1050L
         private const val SETTLE_MS = 4000L
 
         /**
-         * "Continue" (green, ad) above "No, thanks" (red): the red one. "Home" (red) above "Restart" (green): the green one.
+         * "Continue" (green, ad) above "No, thanks" (red): the red one. "Home" (red) above "Restart" (lost) or "Continue" (won), both
+         * green: the green one.
          * Sizes and distances are checked, so that an ad with colored buttons isn't taken for one of them.
          */
         fun dialogButton(all: List<Button>): Button? {

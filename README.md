@@ -13,7 +13,7 @@ Bot Android tự chơi game mạt chược ghép đôi (khay 4 ô): nhìn màn h
 
 | Nút | Việc |
 |---|---|
-| ▶ Auto | Chơi hết màn, rồi chờ màn sau |
+| ▶ Auto | Chơi hết màn, rồi tự sang màn sau |
 | ⏭ 1 | Đi một nước |
 | ⏹ | Dừng |
 | 🐞 | Vẽ những gì bot nhìn thấy (chậm hơn một chút) |
@@ -26,10 +26,10 @@ Nếu máy bạn có nút tròn nổi (phím Home ảo), nên kéo nó ra khỏi
 
 - Thấy hết quân thì tính sẵn đường đi tới khi sạch bàn, không để khay đầy.
 - Có quân bị che thì mở dần, và nhớ quân nào nằm ở đâu. Thua thì bấm **Restart** và chơi lại, lần này đã biết quân bị che.
-- Không bao giờ bấm **Continue** (nút xem quảng cáo). Hết nước đi thì bấm xáo bài (tối đa 2 lần mỗi ván), và chỉ khi nút còn hiện số 2 hoặc 1.
+- Không bao giờ bấm **Continue** (nút xem quảng cáo). Hết nước đi thì bấm xáo bài (tối đa 3 lần mỗi ván), và chỉ khi nút còn hiện số 1, 2 hoặc 3.
 - Tắt được tự chơi lại và tự xáo bài ở thẻ **Cài đặt**.
 
-Màn thắng rồi thì bạn tự bấm sang màn kế: màn hình thắng chưa có trong video mẫu nên bot chưa biết nút nào.
+Thắng thì bot tự bấm **Continue** sang màn kế. Có quảng cáo chen giữa thì bot đứng chờ: bạn tắt quảng cáo đi là nó chơi tiếp.
 
 ## Cập nhật
 

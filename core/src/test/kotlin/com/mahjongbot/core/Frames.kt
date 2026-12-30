@@ -10,7 +10,8 @@ import kotlin.math.roundToInt
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
 
-/** Frames of the videos (720 x 1600): f* = level 2, h* = level 13 with piles of tiles, on a phone with a floating button. */
+/** Frames of the videos (720 x 1600): f* = level 2, h* = level 13 with piles of tiles, on a phone with a floating button,
+ * m* = levels 1 to 3 and dialogs on an emulator with 900 x 1600 pixels. */
 object Frames {
     fun image(name: String): PixelImage = toPixels(ImageIO.read(Frames::class.java.getResource("/frames/$name.jpg")))
     fun read(name: String): Screen = ScreenReader.read(image(name))
